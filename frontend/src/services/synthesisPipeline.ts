@@ -1,6 +1,6 @@
 import type { PersonaEntryRecord, StoredMedia } from './localVault';
 
-const API_BASE_URL = import.meta.env.VITE_AI_PROXY_URL || `${window.location.protocol}//${window.location.hostname}:5005/api/persona`;
+const API_BASE_URL = `${window.location.protocol}//${window.location.hostname}:5005/api/persona`;
 
 export interface SpeechOptions {
   /** Exact name or voiceURI of the desired SpeechSynthesisVoice */
@@ -57,7 +57,10 @@ export async function processRecordingAudio(
     method: 'POST',
     body: formData,
   });
-  if (!res.ok) throw new Error('Transcription and file save failed');
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '');
+    throw new Error(`Upload failed (${res.status}): ${detail || res.statusText}`);
+  }
   return res.json();
 }
 
