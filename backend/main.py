@@ -238,10 +238,43 @@ async def get_subject_entries(subject_name: str, request: Request):
         return {"entries": []}
     entries = ensure_metadata_for_recordings(subject_dir, subject_name)
     base_url = str(request.base_url).rstrip("/")
+    video_exts = (".mp4", ".mov", ".webm", ".mkv", ".avi")
     for item in entries:
         af = item.get("audioFile", "")
         item["audioUrl"] = f"{base_url}/api/persona/audio/{safe_subject}/{af}" if af else ""
+        attachments = []
+        for mf in item.get("mediaFiles", []):
+            mtype = "video" if mf.lower().endswith(video_exts) else "image"
+            attachments.append({
+                "type": mtype,
+                "url": f"{base_url}/api/persona/audio/{safe_subject}/{mf}",
+                "caption": mf.split("_media_", 1)[-1] if "_media_" in mf else mf,
+            })
+        item["mediaAttachments"] = attachments
     return {"entries": entries}
+
+
+@app.post("/api/persona/avatar/{subject_name}")
+async def upload_subject_avatar(subject_name: str, avatar: UploadFile = File(...), request: Request = None):
+    safe_subject = sanitize_name(subject_name)
+    subject_dir = os.path.join(STORAGE_ROOT, safe_subject)
+    os.makedirs(subject_dir, exist_ok=True)
+    avatar_path = os.path.join(subject_dir, "avatar.png")
+    with open(avatar_path, "wb") as f:
+        f.write(await avatar.read())
+    base_url = str(request.base_url).rstrip("/") if request else ""
+    return {"avatarUrl": f"{base_url}/api/persona/audio/{safe_subject}/avatar.png?t={int(datetime.now().timestamp())}"}
+
+
+@app.get("/api/persona/avatar/{subject_name}")
+async def get_subject_avatar(subject_name: str, request: Request):
+    safe_subject = sanitize_name(subject_name)
+    avatar_path = os.path.join(STORAGE_ROOT, safe_subject, "avatar.png")
+    if not os.path.exists(avatar_path):
+        return {"avatarUrl": None}
+    base_url = str(request.base_url).rstrip("/")
+    mtime = int(os.path.getmtime(avatar_path))
+    return {"avatarUrl": f"{base_url}/api/persona/audio/{safe_subject}/avatar.png?t={mtime}"}
 
 
 @app.get("/api/persona/voice-profile/{subject_name}")
@@ -332,7 +365,20 @@ async def serve_synthesized_audio(subject_name: str, filename: str):
     safe_subject = sanitize_name(subject_name)
     safe_file = os.path.basename(filename)
     file_path = os.path.join(STORAGE_ROOT, safe_subject, safe_file)
-    media_type = "audio/webm" if safe_file.endswith(".webm") else "audio/mpeg"
+    ext = os.path.splitext(safe_file)[1].lower()
+    mime_map = {
+        ".webm": "audio/webm",
+        ".mp3": "audio/mpeg",
+        ".wav": "audio/wav",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+        ".gif": "image/gif",
+        ".mp4": "video/mp4",
+        ".mov": "video/quicktime",
+    }
+    media_type = mime_map.get(ext, "application/octet-stream")
     return FileResponse(file_path, media_type=media_type)
 
 
