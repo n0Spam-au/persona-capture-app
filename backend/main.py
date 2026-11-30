@@ -3,6 +3,7 @@ import re
 import json
 import subprocess
 import tempfile
+import urllib.request
 from datetime import datetime
 from typing import List
 from fastapi import FastAPI, UploadFile, File, Form, Request
@@ -166,7 +167,7 @@ def ensure_metadata_for_recordings(subject_dir: str, display_name: str) -> list[
             transcript = f"Recorded audio: {audio_file}"
 
         parts = base.replace("_recording", "").split("_", 2)
-        dim_guess = parts[2].replace("_", " ") if len(parts) >= 3 else "General"
+        dim_guess = parts.replace("_", " ") if len(parts) >= 3 else "General"
 
         meta = {
             "subjectName": display_name,
@@ -236,9 +237,10 @@ async def get_subject_entries(subject_name: str, request: Request):
     if not os.path.isdir(subject_dir):
         return {"entries": []}
     entries = ensure_metadata_for_recordings(subject_dir, subject_name)
+    base_url = str(request.base_url).rstrip("/")
     for item in entries:
         af = item.get("audioFile", "")
-        item["audioUrl"] = f"{str(request.base_url).rstrip('/')}/api/persona/audio/{safe_subject}/{af}" if af else ""
+        item["audioUrl"] = f"{base_url}/api/persona/audio/{safe_subject}/{af}" if af else ""
     return {"entries": entries}
 
 
@@ -339,6 +341,7 @@ async def synthesize_persona(req: SynthesisRequest, request: Request):
     safe_subject = sanitize_name(req.subjectName)
     subject_dir = os.path.join(STORAGE_ROOT, safe_subject)
     os.makedirs(subject_dir, exist_ok=True)
+    base_url = str(request.base_url).rstrip("/")
 
     stop_words = {
         "what", "when", "where", "which", "who", "whom", "whose", "why", "how",
@@ -354,10 +357,8 @@ async def synthesize_persona(req: SynthesisRequest, request: Request):
         if len(w) > 3 and w not in stop_words
     ]
 
-    best_match = None
-    best_score = 0.0
-
     all_meta = ensure_metadata_for_recordings(subject_dir, req.subjectName)
+    scored_memories = []
     for meta in all_meta:
         searchable = " ".join([
             meta.get("dimension", ""),
@@ -365,35 +366,100 @@ async def synthesize_persona(req: SynthesisRequest, request: Request):
             meta.get("transcript", ""),
             meta.get("notes", ""),
         ]).lower()
-
         if tokens:
             hits = sum(1 for t in tokens if t in searchable)
             score = hits / len(tokens)
-            if hits > 0 and score > best_score:
-                best_score = score
-                best_match = meta
+            if hits > 0:
+                scored_memories.append((score, meta))
 
-    if best_match and best_score >= 0.35:
-        audio_file = best_match.get("audioFile", "")
-        audio_url = (
-            f"{str(request.base_url).rstrip('/')}/api/persona/audio/{safe_subject}/{audio_file}"
-            if audio_file else ""
-        )
-        return {
-            "mode": "RECORDED",
-            "dimension": best_match.get("dimension", ""),
-            "text": best_match.get("transcript", ""),
-            "synthesizedAudioUrl": audio_url,
-            "voiceProfile": load_or_create_voice_profile(subject_dir),
-        }
-
-    response_text = "There is no criteria on file on this matter."
+    scored_memories.sort(key=lambda pair: pair[0], reverse=True)
 
     profile = load_or_create_voice_profile(subject_dir)
     voice_name = profile["agent_name"] if profile else "en-US-GuyNeural"
     pitch_str = profile["pitch_shift"] if profile else "+0Hz"
     rate_str = profile["rate_shift"] if profile else "+0%"
 
+    if scored_memories:
+        top_score, top_meta = next(iter(scored_memories))
+
+        # 1. High-confidence match -> play original recording directly
+        if top_score >= 0.65:
+            audio_file = top_meta.get("audioFile", "")
+            audio_url = f"{base_url}/api/persona/audio/{safe_subject}/{audio_file}" if audio_file else ""
+            return {
+                "mode": "RECORDED",
+                "dimension": top_meta.get("dimension", ""),
+                "text": top_meta.get("transcript", ""),
+                "synthesizedAudioUrl": audio_url,
+                "voiceProfile": profile,
+            }
+
+        # 2. Related recorded memories -> generate a rich first-person conversational answer via Ollama
+        if top_score >= 0.25:
+            relevant_context = "\n".join([
+                f"- [{m.get('dimension', 'Memory')}]: {m.get('transcript', '')}"
+                for _, m in scored_memories[:4]
+            ])
+            prompt = (
+                f"You are {req.subjectName}. Answer the listener's question warmly in the first person, "
+                f"using ONLY the facts, stories, and tone from your recorded memories below. "
+                f"Keep the answer natural, conversational, and concise (2 to 4 sentences). "
+                f"Do not invent facts not present in the memories.\n\n"
+                f"Recorded Memories:\n{relevant_context}\n\n"
+                f"Listener Question: {req.listenerQuestion}\n"
+                f"{req.subjectName}:"
+            )
+
+            llm_reply = ""
+            try:
+                ollama_url = os.environ.get("OLLAMA_URL", "http://127.0.0")
+                ollama_model = os.environ.get("OLLAMA_MODEL", "llama3.2:3b")
+                payload = json.dumps({
+                    "model": ollama_model,
+                    "prompt": prompt,
+                    "stream": False,
+                }).encode("utf-8")
+                http_req = urllib.request.Request(
+                    ollama_url,
+                    data=payload,
+                    headers={"Content-Type": "application/json"},
+                )
+                with urllib.request.urlopen(http_req, timeout=45) as resp:
+                    llm_data = json.loads(resp.read().decode("utf-8"))
+                    llm_reply = llm_data.get("response", "").strip()
+            except Exception as e:
+                print("Ollama synthesis fallback:", e)
+
+            if not llm_reply:
+                snippets = [m.get("transcript", "").strip() for _, m in scored_memories[:2] if m.get("transcript")]
+                llm_reply = f"Reflecting on what I have shared about that: {' '.join(snippets)}"
+
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            tts_filename = f"{timestamp}_synth_{voice_name}.mp3"
+            tts_path = os.path.join(subject_dir, tts_filename)
+
+            synthesized_url = ""
+            try:
+                communicate = edge_tts.Communicate(
+                    llm_reply,
+                    voice_name,
+                    pitch=pitch_str,
+                    rate=rate_str,
+                )
+                await communicate.save(tts_path)
+                synthesized_url = f"{base_url}/api/persona/audio/{safe_subject}/{tts_filename}"
+            except Exception as e:
+                print("Edge TTS synthesis fallback:", e)
+
+            return {
+                "mode": "SYNTHETIC",
+                "text": llm_reply,
+                "synthesizedAudioUrl": synthesized_url,
+                "voiceProfile": profile,
+            }
+
+    # 3. No matching memories -> strict 'no criteria on file' reply
+    response_text = "There is no criteria on file on this matter."
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     tts_filename = f"{timestamp}_nocriteria_{voice_name}.mp3"
     tts_path = os.path.join(subject_dir, tts_filename)
@@ -407,7 +473,7 @@ async def synthesize_persona(req: SynthesisRequest, request: Request):
             rate=rate_str,
         )
         await communicate.save(tts_path)
-        synthesized_url = f"{str(request.base_url).rstrip('/')}/api/persona/audio/{safe_subject}/{tts_filename}"
+        synthesized_url = f"{base_url}/api/persona/audio/{safe_subject}/{tts_filename}"
     except Exception as e:
         print("Edge TTS synthesis fallback:", e)
 

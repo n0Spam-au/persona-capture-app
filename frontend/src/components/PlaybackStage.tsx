@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Send, ShieldCheck, AlertCircle, Volume2, Image as ImageIcon } from 'lucide-react';
+import { Send, ShieldCheck, AlertCircle, Sparkles, Volume2, Image as ImageIcon } from 'lucide-react';
 
 export interface StoredMemory {
   id: string;
@@ -34,7 +34,7 @@ export const PlaybackStage: React.FC<Props> = ({
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [resp, setResp] = useState<{
-    mode: 'RECORDED' | 'NO_CRITERIA';
+    mode: 'RECORDED' | 'SYNTHETIC' | 'NO_CRITERIA';
     transcript: string;
     audioUrl: string;
     dimension?: string;
@@ -71,7 +71,7 @@ export const PlaybackStage: React.FC<Props> = ({
       }
     }
 
-    if (best && topScore >= 0.35) {
+    if (best && topScore >= 0.65) {
       setResp({
         mode: 'RECORDED',
         transcript: best.transcript,
@@ -88,6 +88,12 @@ export const PlaybackStage: React.FC<Props> = ({
             transcript: syn.text,
             audioUrl: syn.synthesizedAudioUrl,
             dimension: syn.dimension,
+          });
+        } else if (syn.mode === 'SYNTHETIC' && syn.text) {
+          setResp({
+            mode: 'SYNTHETIC',
+            transcript: syn.text,
+            audioUrl: syn.synthesizedAudioUrl,
           });
         } else {
           setResp({
@@ -131,9 +137,9 @@ export const PlaybackStage: React.FC<Props> = ({
       {resp && (
         <div
           className={`p-4 rounded-xl border space-y-3 ${
-            resp.mode === 'RECORDED'
-              ? 'bg-slate-800/80 border-slate-700'
-              : 'bg-amber-950/30 border-amber-500/40'
+            resp.mode === 'NO_CRITERIA'
+              ? 'bg-amber-950/30 border-amber-500/40'
+              : 'bg-slate-800/80 border-slate-700'
           }`}
         >
           <div className="flex items-center justify-between">
@@ -141,6 +147,8 @@ export const PlaybackStage: React.FC<Props> = ({
               className={`inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full ${
                 resp.mode === 'RECORDED'
                   ? 'bg-emerald-500/10 text-emerald-400'
+                  : resp.mode === 'SYNTHETIC'
+                  ? 'bg-indigo-500/15 text-indigo-300'
                   : 'bg-amber-500/15 text-amber-300'
               }`}
             >
@@ -148,6 +156,10 @@ export const PlaybackStage: React.FC<Props> = ({
                 <>
                   <ShieldCheck className="w-3.5 h-3.5" /> Original Recording
                   {resp.dimension ? ` • ${resp.dimension}` : ''}
+                </>
+              ) : resp.mode === 'SYNTHETIC' ? (
+                <>
+                  <Sparkles className="w-3.5 h-3.5" /> Conversational Persona • Simulated Voice
                 </>
               ) : (
                 <>
