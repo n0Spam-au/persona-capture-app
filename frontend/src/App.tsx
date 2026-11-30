@@ -187,6 +187,7 @@ export function App() {
   }, [name]);
 
   const uploadAvatarBlob = async (blob: Blob) => {
+    setServerAvatarUrl(URL.createObjectURL(blob));
     const clean = name.trim() || 'Unnamed_Subject';
     const apiBase = `${window.location.protocol}//${window.location.hostname}:5005/api/persona`;
     const form = new FormData();
@@ -198,12 +199,21 @@ export function App() {
       });
       if (res.ok) {
         const data = await res.json();
-        if (data?.avatarUrl) setServerAvatarUrl(data.avatarUrl);
+        if (data?.avatarUrl && data.avatarUrl.startsWith('http')) {
+          setServerAvatarUrl(data.avatarUrl);
+        }
       }
     } catch {
-      setServerAvatarUrl(URL.createObjectURL(blob));
+      // Keep local object URL preview if offline
     }
   };
+
+  useEffect(() => {
+    if (cameraOpen && videoRef.current && streamRef.current) {
+      videoRef.current.srcObject = streamRef.current;
+      videoRef.current.play().catch(() => {});
+    }
+  }, [cameraOpen]);
 
   const handleOpenCamera = async () => {
     setSaveError(null);
@@ -211,12 +221,6 @@ export function App() {
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
       streamRef.current = stream;
       setCameraOpen(true);
-      setTimeout(() => {
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          videoRef.current.play().catch(() => {});
-        }
-      }, 50);
     } catch {
       setSaveError('Camera access denied or no webcam detected on this laptop.');
     }

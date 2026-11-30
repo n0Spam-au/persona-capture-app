@@ -255,7 +255,7 @@ async def get_subject_entries(subject_name: str, request: Request):
 
 
 @app.post("/api/persona/avatar/{subject_name}")
-async def upload_subject_avatar(subject_name: str, avatar: UploadFile = File(...), request: Request = None):
+async def upload_subject_avatar(subject_name: str, request: Request, avatar: UploadFile = File(...)):
     safe_subject = sanitize_name(subject_name)
     subject_dir = os.path.join(STORAGE_ROOT, safe_subject)
     os.makedirs(subject_dir, exist_ok=True)
