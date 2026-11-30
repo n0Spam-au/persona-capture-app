@@ -78,10 +78,8 @@ export function App() {
 
   useEffect(() => {
     if (!isRecording) {
-      setRecorderStatus((prev) => (prev === 'recording' || prev === 'paused' ? 'stopped' : prev));
       return;
     }
-    setRecorderStatus(isPaused ? 'paused' : 'recording');
     if (isPaused) return;
     const interval = setInterval(() => {
       setRecordingSeconds((s) => s + 1);
@@ -201,7 +199,6 @@ export function App() {
 
       setNotes('');
       setMedia([]);
-      setRecorderStatus('stopped');
       fetchMatchedProfile(name);
     } catch (err: any) {
       setSaveError(
@@ -221,7 +218,6 @@ export function App() {
     setNotes('');
     setMedia([]);
     setSaveError(null);
-    setRecorderStatus('stopped');
   };
 
   const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
