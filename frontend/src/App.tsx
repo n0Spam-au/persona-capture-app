@@ -208,21 +208,25 @@ export function App() {
     }
   };
 
-  useEffect(() => {
-    if (cameraOpen && videoRef.current && streamRef.current) {
-      videoRef.current.srcObject = streamRef.current;
-      videoRef.current.play().catch(() => {});
+  const attachVideoRef = (el: HTMLVideoElement | null) => {
+    videoRef.current = el;
+    if (el && streamRef.current && el.srcObject !== streamRef.current) {
+      el.srcObject = streamRef.current;
+      el.onloadedmetadata = () => {
+        el.play().catch(() => {});
+      };
+      el.play().catch(() => {});
     }
-  }, [cameraOpen]);
+  };
 
   const handleOpenCamera = async () => {
     setSaveError(null);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
       streamRef.current = stream;
       setCameraOpen(true);
     } catch {
-      setSaveError('Camera access denied or no webcam detected on this laptop.');
+      setSaveError('Camera access denied or camera is in use by another Windows app.');
     }
   };
 
@@ -234,10 +238,13 @@ export function App() {
 
   const handleCapturePhoto = () => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || video.readyState < 2 || video.videoWidth === 0) {
+      setSaveError('Camera feed is still warming up—wait 1 second until you see yourself, then click Capture.');
+      return;
+    }
     const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth || 480;
-    canvas.height = video.videoHeight || 480;
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
@@ -400,6 +407,7 @@ export function App() {
           <div className="flex items-center gap-3">
             <img
               src={avatarImage}
+              onError={(e) => { e.currentTarget.src = DEFAULT_AVATAR; }}
               alt={name}
               className="w-11 h-11 rounded-full object-cover border border-white/30"
             />
@@ -472,6 +480,7 @@ export function App() {
                   <div className="flex items-center gap-3">
                     <img
                       src={avatarImage}
+                      onError={(e) => { e.currentTarget.src = DEFAULT_AVATAR; }}
                       alt={name}
                       className="w-14 h-14 rounded-full object-cover border-2 border-indigo-400 shrink-0"
                     />
@@ -521,7 +530,7 @@ export function App() {
                   {cameraOpen && (
                     <div className="space-y-2 pt-1">
                       <video
-                        ref={videoRef}
+                        ref={attachVideoRef}
                         autoPlay
                         playsInline
                         muted
