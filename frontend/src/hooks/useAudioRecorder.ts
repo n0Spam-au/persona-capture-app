@@ -4,6 +4,7 @@ export interface RecordingResult { blob: Blob; url: string; durationSec: number;
 
 export function useAudioRecorder() {
   const [isRecording, setIsRecording] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
   const [audioLevel, setAudioLevel] = useState<number>(0);
   const [error, setError] = useState<string | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -26,9 +27,13 @@ export function useAudioRecorder() {
       ctxRef.current = audioCtx;
       const data = new Uint8Array(analyser.frequencyBinCount);
       const tick = () => {
-        analyser.getByteFrequencyData(data);
-        const avg = data.reduce((a, b) => a + b, 0) / data.length;
-        setAudioLevel(Math.min(100, Math.round((avg / 128) * 100)));
+        if (mediaRecorderRef.current?.state === 'paused') {
+          setAudioLevel(0);
+        } else {
+          analyser.getByteFrequencyData(data);
+          const avg = data.reduce((a, b) => a + b, 0) / data.length;
+          setAudioLevel(Math.min(100, Math.round((avg / 128) * 100)));
+        }
         animRef.current = requestAnimationFrame(tick);
       };
       tick();
@@ -39,8 +44,25 @@ export function useAudioRecorder() {
       mediaRecorderRef.current = rec;
       startTimeRef.current = Date.now();
       rec.start(250);
+      setIsPaused(false);
       setIsRecording(true);
     } catch { setError('Microphone access denied or requires HTTPS.'); }
+  }, []);
+
+  const pauseRecording = useCallback(() => {
+    const rec = mediaRecorderRef.current;
+    if (rec && rec.state === 'recording') {
+      rec.pause();
+      setIsPaused(true);
+    }
+  }, []);
+
+  const resumeRecording = useCallback(() => {
+    const rec = mediaRecorderRef.current;
+    if (rec && rec.state === 'paused') {
+      rec.resume();
+      setIsPaused(false);
+    }
   }, []);
 
   const stopRecording = useCallback((): Promise<RecordingResult | null> => {
@@ -53,6 +75,7 @@ export function useAudioRecorder() {
         if (animRef.current) cancelAnimationFrame(animRef.current);
         ctxRef.current?.close();
         setIsRecording(false);
+        setIsPaused(false);
         setAudioLevel(0);
         resolve({ blob, url: URL.createObjectURL(blob), durationSec: Math.round((Date.now() - startTimeRef.current) / 1000) });
       };
@@ -60,5 +83,5 @@ export function useAudioRecorder() {
     });
   }, []);
 
-  return { isRecording, audioLevel, error, startRecording, stopRecording };
+  return { isRecording, isPaused, audioLevel, error, startRecording, pauseRecording, resumeRecording, stopRecording };
 }

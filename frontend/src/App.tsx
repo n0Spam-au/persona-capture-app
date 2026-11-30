@@ -10,6 +10,8 @@ import {
   CheckCircle2,
   Volume2,
   RotateCcw,
+  Pause,
+  Play,
 } from 'lucide-react';
 import { useAudioRecorder } from './hooks/useAudioRecorder';
 import { PlaybackStage, type StoredMemory } from './components/PlaybackStage';
@@ -62,7 +64,6 @@ export function App() {
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
-  const [recorderStatus, setRecorderStatus] = useState<'idle' | 'recording' | 'stopped' | 'saved'>('idle');
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [matchedVoice, setMatchedVoice] = useState<MatchedVoiceProfile | null>(null);
   const [serverEntries, setServerEntries] = useState<StoredMemory[]>([]);
@@ -73,20 +74,26 @@ export function App() {
     pitch: 1.0,
   });
 
-  const { isRecording, audioLevel, error, startRecording, stopRecording } = useAudioRecorder();
+  const { isRecording, isPaused, audioLevel, error, startRecording, pauseRecording, resumeRecording, stopRecording } = useAudioRecorder();
 
   useEffect(() => {
     if (!isRecording) {
-      setRecorderStatus((prev) => (prev === 'recording' ? 'stopped' : prev));
+      setRecorderStatus((prev) => (prev === 'recording' || prev === 'paused' ? 'stopped' : prev));
       return;
     }
-    setRecorderStatus('recording');
-    setRecordingSeconds(0);
+    setRecorderStatus(isPaused ? 'paused' : 'recording');
+    if (isPaused) return;
     const interval = setInterval(() => {
       setRecordingSeconds((s) => s + 1);
     }, 1000);
     return () => clearInterval(interval);
-  }, [isRecording]);
+  }, [isRecording, isPaused]);
+
+  const handleStartFresh = async () => {
+    setRecordingSeconds(0);
+    setSaveError(null);
+    await startRecording();
+  };
 
   const formatTimer = (sec: number) => {
     const mins = Math.floor(sec / 60).toString().padStart(2, '0');
@@ -194,7 +201,7 @@ export function App() {
 
       setNotes('');
       setMedia([]);
-      setRecorderStatus('saved');
+      setRecorderStatus('stopped');
       fetchMatchedProfile(name);
     } catch (err: any) {
       setSaveError(
@@ -364,30 +371,25 @@ export function App() {
 
                 <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-5 flex flex-col items-center justify-center gap-4">
                   <div className="flex items-center justify-center">
-                    {isRecording ? (
-                      <span className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full text-xs font-semibold bg-rose-500/15 border border-rose-500/40 text-rose-300">
-                        <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping" />
-                        Recording Active • {formatTimer(recordingSeconds)}
+                    {isRecording && !isPaused ? (
+                      <span className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-bold bg-rose-600 text-white shadow-lg shadow-rose-600/30">
+                        <span className="w-2.5 h-2.5 rounded-full bg-white animate-ping" />
+                        Recording • {formatTimer(recordingSeconds)}
+                      </span>
+                    ) : isRecording && isPaused ? (
+                      <span className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-bold bg-amber-400 text-slate-950 shadow-lg shadow-amber-400/30">
+                        <span className="w-2.5 h-2.5 rounded-full bg-slate-950" />
+                        Paused • {formatTimer(recordingSeconds)}
                       </span>
                     ) : isSaving ? (
-                      <span className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full text-xs font-semibold bg-indigo-500/15 border border-indigo-500/40 text-indigo-300">
-                        <span className="w-2 h-2 rounded-full bg-indigo-400 animate-pulse" />
-                        Recording Stopped • Transcribing & Matching Voice...
-                      </span>
-                    ) : recorderStatus === 'saved' ? (
-                      <span className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/15 border border-emerald-500/40 text-emerald-300">
-                        <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                        Recording Stopped & Saved ({formatTimer(recordingSeconds)})
-                      </span>
-                    ) : recorderStatus === 'stopped' ? (
-                      <span className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full text-xs font-semibold bg-amber-500/15 border border-amber-500/40 text-amber-300">
-                        <span className="w-2 h-2 rounded-full bg-amber-400" />
-                        Recording Stopped
+                      <span className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-bold bg-emerald-600 text-white">
+                        <span className="w-2.5 h-2.5 rounded-full bg-white animate-pulse" />
+                        Stopped ({formatTimer(recordingSeconds)}) • Saving...
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full text-xs font-medium bg-slate-900 border border-slate-800 text-slate-400">
-                        <span className="w-2 h-2 rounded-full bg-slate-500" />
-                        Ready to Record (Stopped)
+                      <span className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-bold bg-emerald-600 text-white shadow-lg shadow-emerald-600/20">
+                        <span className="w-2.5 h-2.5 rounded-full bg-white" />
+                        Stopped • {formatTimer(recordingSeconds)}
                       </span>
                     )}
                   </div>
@@ -396,7 +398,7 @@ export function App() {
                     {!isRecording ? (
                       <button
                         type="button"
-                        onClick={startRecording}
+                        onClick={handleStartFresh}
                         disabled={isSaving}
                         className="px-6 py-3 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white font-medium flex items-center gap-2 shadow-lg shadow-indigo-600/20 transition disabled:opacity-50"
                       >
@@ -404,15 +406,26 @@ export function App() {
                         Start Recording
                       </button>
                     ) : (
-                      <button
-                        type="button"
-                        onClick={handleSave}
-                        disabled={isSaving}
-                        className="px-6 py-3 rounded-full bg-rose-600 hover:bg-rose-500 text-white font-medium flex items-center gap-2 shadow-lg shadow-rose-600/30 animate-pulse transition disabled:opacity-50"
-                      >
-                        <Square className="w-5 h-5 fill-current" />
-                        {isSaving ? 'Saving & Transcribing...' : 'Stop & Save'}
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={isPaused ? resumeRecording : pauseRecording}
+                          disabled={isSaving}
+                          className="px-5 py-3 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold flex items-center gap-2 shadow-lg shadow-amber-400/20 transition disabled:opacity-50"
+                        >
+                          {isPaused ? <Play className="w-5 h-5 fill-current" /> : <Pause className="w-5 h-5 fill-current" />}
+                          {isPaused ? 'Resume' : 'Pause'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleSave}
+                          disabled={isSaving}
+                          className="px-6 py-3 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-medium flex items-center gap-2 shadow-lg shadow-emerald-600/30 transition disabled:opacity-50"
+                        >
+                          <Square className="w-5 h-5 fill-current" />
+                          {isSaving ? 'Saving...' : 'Stop & Save'}
+                        </button>
+                      </>
                     )}
 
                     {hasDraft && (
