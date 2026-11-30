@@ -28,3 +28,4 @@ memories/
 Thumbs.db
 .env
 .env.*
+certs/

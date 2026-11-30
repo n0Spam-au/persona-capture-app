@@ -85,12 +85,12 @@ export function App() {
 
   const fetchMatchedProfile = (subject: string) => {
     const clean = subject.trim() || 'Unnamed_Subject';
-    fetch(`http://localhost:5005/api/persona/voice-profile/${encodeURIComponent(clean)}`)
+    fetch(`${window.location.protocol}//${window.location.hostname}:5005/api/persona/voice-profile/${encodeURIComponent(clean)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => setMatchedVoice(data?.voiceProfile ?? null))
       .catch(() => setMatchedVoice(null));
 
-    fetch(`http://localhost:5005/api/persona/entries/${encodeURIComponent(clean)}`)
+    fetch(`${window.location.protocol}//${window.location.hostname}:5005/api/persona/entries/${encodeURIComponent(clean)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         const list = Array.isArray(data?.entries) ? data.entries : [];
@@ -107,7 +107,7 @@ export function App() {
       })
       .catch(() => setServerEntries([]));
 
-    fetch('http://localhost:5005/api/persona/subjects')
+    fetch('${window.location.protocol}//${window.location.hostname}:5005/api/persona/subjects')
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (Array.isArray(data?.subjects)) setKnownSubjects(data.subjects);

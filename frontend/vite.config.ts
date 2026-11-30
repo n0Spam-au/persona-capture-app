@@ -1,16 +1,18 @@
-import { defineConfig } from 'vite'
-import react from '@vitejs/plugin-react'
+import fs from 'fs';
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+
+const httpsConfig =
+  fs.existsSync('/mnt/mybook2/persona-capture-app/certs/key.pem') &&
+  fs.existsSync('/mnt/mybook2/persona-capture-app/certs/cert.pem')
+    ? {
+        key: fs.readFileSync('/mnt/mybook2/persona-capture-app/certs/key.pem'),
+        cert: fs.readFileSync('/mnt/mybook2/persona-capture-app/certs/cert.pem'),
+      }
+    : undefined;
 
 export default defineConfig({
-  server: {
-    host: true,
-    allowedHosts: true,
-    proxy: {
-      '/api': {
-        target: 'http://127.0.0.1:8500',
-        changeOrigin: true,
-      },
-    },
-  },
   plugins: [react()],
-})
+  server: { https: httpsConfig },
+  preview: { https: httpsConfig },
+});

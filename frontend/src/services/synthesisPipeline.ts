@@ -1,6 +1,6 @@
 import type { PersonaEntryRecord, StoredMedia } from './localVault';
 
-const API_BASE_URL = import.meta.env.VITE_AI_PROXY_URL || 'http://localhost:5005/api/persona';
+const API_BASE_URL = import.meta.env.VITE_AI_PROXY_URL || `${window.location.protocol}//${window.location.hostname}:5005/api/persona`;
 
 export interface SpeechOptions {
   /** Exact name or voiceURI of the desired SpeechSynthesisVoice */

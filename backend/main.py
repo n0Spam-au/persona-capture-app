@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 from datetime import datetime
 from typing import List
-from fastapi import FastAPI, UploadFile, File, Form
+from fastapi import FastAPI, UploadFile, File, Form, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -230,7 +230,7 @@ async def list_subjects():
 
 
 @app.get("/api/persona/entries/{subject_name}")
-async def get_subject_entries(subject_name: str):
+async def get_subject_entries(subject_name: str, request: Request):
     safe_subject = sanitize_name(subject_name)
     subject_dir = os.path.join(STORAGE_ROOT, safe_subject)
     if not os.path.isdir(subject_dir):
@@ -238,7 +238,7 @@ async def get_subject_entries(subject_name: str):
     entries = ensure_metadata_for_recordings(subject_dir, subject_name)
     for item in entries:
         af = item.get("audioFile", "")
-        item["audioUrl"] = f"http://localhost:5005/api/persona/audio/{safe_subject}/{af}" if af else ""
+        item["audioUrl"] = f"{str(request.base_url).rstrip('/')}/api/persona/audio/{safe_subject}/{af}" if af else ""
     return {"entries": entries}
 
 
@@ -335,7 +335,7 @@ async def serve_synthesized_audio(subject_name: str, filename: str):
 
 
 @app.post("/api/persona/synthesize-persona")
-async def synthesize_persona(req: SynthesisRequest):
+async def synthesize_persona(req: SynthesisRequest, request: Request):
     safe_subject = sanitize_name(req.subjectName)
     subject_dir = os.path.join(STORAGE_ROOT, safe_subject)
     os.makedirs(subject_dir, exist_ok=True)
@@ -376,7 +376,7 @@ async def synthesize_persona(req: SynthesisRequest):
     if best_match and best_score >= 0.35:
         audio_file = best_match.get("audioFile", "")
         audio_url = (
-            f"http://localhost:5005/api/persona/audio/{safe_subject}/{audio_file}"
+            f"{str(request.base_url).rstrip('/')}/api/persona/audio/{safe_subject}/{audio_file}"
             if audio_file else ""
         )
         return {
@@ -407,7 +407,7 @@ async def synthesize_persona(req: SynthesisRequest):
             rate=rate_str,
         )
         await communicate.save(tts_path)
-        synthesized_url = f"http://localhost:5005/api/persona/audio/{safe_subject}/{tts_filename}"
+        synthesized_url = f"{str(request.base_url).rstrip('/')}/api/persona/audio/{safe_subject}/{tts_filename}"
     except Exception as e:
         print("Edge TTS synthesis fallback:", e)
 
