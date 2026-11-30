@@ -1,6 +1,8 @@
 import os
 import re
 import json
+import subprocess
+import tempfile
 from datetime import datetime
 from typing import List
 from fastapi import FastAPI, UploadFile, File, Form
@@ -54,38 +56,26 @@ def sanitize_name(name: str, fallback: str = "Unnamed_Subject") -> str:
     return cleaned or fallback
 
 
-def analyse_audio(filepath: str):
-    import subprocess, tempfile
-    tmp_wav = None
-    load_path = filepath
-    if not filepath.lower().endswith(".wav"):
-        fd, tmp_wav = tempfile.mkstemp(suffix=".wav")
-        os.close(fd)
-        try:
-            subprocess.run(
-                ["ffmpeg", "-y", "-i", filepath, "-ar", "16000", "-ac", "1", tmp_wav],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=True,
-            )
-            load_path = tmp_wav
-        except Exception:
-            import av
-            import soundfile as sf
-            container = av.open(filepath)
-            resampler = av.AudioResampler(format="s16", layout="mono", rate=16000)
-            frames = []
-            for frame in container.decode(audio=0):
-                for rf in resampler.resample(frame):
-                    frames.append(rf.to_ndarray().flatten())
-            audio_np = np.concatenate(frames).astype(np.float32) / 32768.0
-            sf.write(tmp_wav, audio_np, 16000)
-            load_path = tmp_wav
+def decode_to_16k_mono(filepath: str) -> np.ndarray:
+    fd, tmp_wav = tempfile.mkstemp(suffix=".wav")
+    os.close(fd)
     try:
-        y, sr = librosa.load(load_path, sr=16000)
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", filepath, "-ar", "16000", "-ac", "1", tmp_wav],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        )
+        y, _ = librosa.load(tmp_wav, sr=16000)
+        return y
     finally:
-        if tmp_wav and os.path.exists(tmp_wav):
+        if os.path.exists(tmp_wav):
             os.remove(tmp_wav)
+
+
+def analyse_audio(filepath: str):
+    y = decode_to_16k_mono(filepath)
+    sr = 16000
     y_trimmed, _ = librosa.effects.trim(y, top_db=25)
     active_duration = max(len(y_trimmed) / sr, 0.5)
 
@@ -138,28 +128,82 @@ def build_voice_profile(audio_path: str, transcript: str, source_filename: str) 
     }
 
 
+def ensure_metadata_for_recordings(subject_dir: str, display_name: str) -> list[dict]:
+    os.makedirs(subject_dir, exist_ok=True)
+    entries = []
+    audio_files = sorted(
+        [
+            f for f in os.listdir(subject_dir)
+            if f.lower().endswith((".webm", ".wav", ".mp3", ".m4a", ".ogg"))
+            and "_nocriteria_" not in f
+            and "_synth_" not in f
+        ],
+        reverse=True,
+    )
+    for audio_file in audio_files:
+        base, _ = os.path.splitext(audio_file)
+        if base.endswith("_recording"):
+            meta_name = base[:-len("_recording")] + "_metadata.json"
+        else:
+            meta_name = base + "_metadata.json"
+        meta_path = os.path.join(subject_dir, meta_name)
+
+        if os.path.exists(meta_path):
+            try:
+                with open(meta_path, "r", encoding="utf-8") as mf:
+                    entries.append(json.load(mf))
+                continue
+            except Exception:
+                pass
+
+        audio_path = os.path.join(subject_dir, audio_file)
+        try:
+            y_16k = decode_to_16k_mono(audio_path)
+            segments, _ = whisper_model.transcribe(y_16k, beam_size=5)
+            transcript = " ".join(seg.text.strip() for seg in segments).strip() or "[No speech detected]"
+        except Exception as e:
+            print(f"Backfill transcription failed for {audio_file}: {e}")
+            transcript = f"Recorded audio: {audio_file}"
+
+        parts = base.replace("_recording", "").split("_", 2)
+        dim_guess = parts[2].replace("_", " ") if len(parts) >= 3 else "General"
+
+        meta = {
+            "subjectName": display_name,
+            "dimension": dim_guess,
+            "promptQuestion": "",
+            "recordedAt": datetime.now().isoformat(),
+            "transcript": transcript,
+            "whisperTranscript": transcript,
+            "notes": "",
+            "audioFile": audio_file,
+            "mediaFiles": [],
+        }
+        with open(meta_path, "w", encoding="utf-8") as jf:
+            json.dump(meta, jf, indent=2, ensure_ascii=False)
+        entries.append(meta)
+
+    return entries
+
+
 def load_or_create_voice_profile(subject_dir: str) -> dict | None:
     profile_path = os.path.join(subject_dir, "voice_profile.json")
     if os.path.exists(profile_path):
         with open(profile_path, "r", encoding="utf-8") as f:
             return json.load(f)
 
-    recordings = sorted(
-        [f for f in os.listdir(subject_dir) if f.endswith("_recording.webm")],
-        reverse=True,
-    )
-    if not recordings:
+    entries = ensure_metadata_for_recordings(subject_dir, os.path.basename(subject_dir).replace("_", " "))
+    if not entries:
         return None
 
-    first_rec = next(iter(recordings))
-    latest_audio = os.path.join(subject_dir, first_rec)
-    transcript = "Sample speech for voice matching."
-    meta_candidate = latest_audio.replace("_recording.webm", "_metadata.json")
-    if os.path.exists(meta_candidate):
-        with open(meta_candidate, "r", encoding="utf-8") as mf:
-            transcript = json.load(mf).get("transcript", transcript)
+    first_entry = next(iter(entries))
+    audio_file = first_entry.get("audioFile", "")
+    latest_audio = os.path.join(subject_dir, audio_file)
+    if not os.path.exists(latest_audio):
+        return None
 
-    profile = build_voice_profile(latest_audio, transcript, first_rec)
+    transcript = first_entry.get("transcript", "Sample speech for voice matching.")
+    profile = build_voice_profile(latest_audio, transcript, audio_file)
     with open(profile_path, "w", encoding="utf-8") as pf:
         json.dump(profile, pf, indent=2)
     return profile
@@ -171,6 +215,31 @@ class SynthesisRequest(BaseModel):
     voiceCloneId: str
     avatarImageUrl: str
     systemInstruction: str
+
+
+@app.get("/api/persona/subjects")
+async def list_subjects():
+    if not os.path.isdir(STORAGE_ROOT):
+        return {"subjects": []}
+    names = sorted([
+        d.replace("_", " ")
+        for d in os.listdir(STORAGE_ROOT)
+        if os.path.isdir(os.path.join(STORAGE_ROOT, d))
+    ])
+    return {"subjects": names}
+
+
+@app.get("/api/persona/entries/{subject_name}")
+async def get_subject_entries(subject_name: str):
+    safe_subject = sanitize_name(subject_name)
+    subject_dir = os.path.join(STORAGE_ROOT, safe_subject)
+    if not os.path.isdir(subject_dir):
+        return {"entries": []}
+    entries = ensure_metadata_for_recordings(subject_dir, subject_name)
+    for item in entries:
+        af = item.get("audioFile", "")
+        item["audioUrl"] = f"http://localhost:5005/api/persona/audio/{safe_subject}/{af}" if af else ""
+    return {"entries": entries}
 
 
 @app.get("/api/persona/voice-profile/{subject_name}")
@@ -217,21 +286,7 @@ async def transcribe_and_embed(
             mf.write(await item.read())
         saved_media_files.append(media_filename)
 
-    import subprocess, tempfile
-    fd, tmp_wav = tempfile.mkstemp(suffix=".wav")
-    os.close(fd)
-    try:
-        subprocess.run(
-            ["ffmpeg", "-y", "-i", audio_path, "-ar", "16000", "-ac", "1", tmp_wav],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=True,
-        )
-        y_16k, _ = librosa.load(tmp_wav, sr=16000)
-    finally:
-        if os.path.exists(tmp_wav):
-            os.remove(tmp_wav)
-
+    y_16k = decode_to_16k_mono(audio_path)
     segments, _ = whisper_model.transcribe(y_16k, beam_size=5)
     whisper_transcript = " ".join(seg.text.strip() for seg in segments).strip()
     final_transcript = notes.strip() or whisper_transcript or "[No speech detected]"
@@ -275,7 +330,8 @@ async def serve_synthesized_audio(subject_name: str, filename: str):
     safe_subject = sanitize_name(subject_name)
     safe_file = os.path.basename(filename)
     file_path = os.path.join(STORAGE_ROOT, safe_subject, safe_file)
-    return FileResponse(file_path, media_type="audio/mpeg")
+    media_type = "audio/webm" if safe_file.endswith(".webm") else "audio/mpeg"
+    return FileResponse(file_path, media_type=media_type)
 
 
 @app.post("/api/persona/synthesize-persona")
@@ -284,11 +340,54 @@ async def synthesize_persona(req: SynthesisRequest):
     subject_dir = os.path.join(STORAGE_ROOT, safe_subject)
     os.makedirs(subject_dir, exist_ok=True)
 
-    response_text = (
-        f"As {req.subjectName}, reflecting on what I have shared: "
-        f"I don't have a direct recording for '{req.listenerQuestion}', "
-        f"so this is a synthesized summary based on my recorded values."
-    )
+    stop_words = {
+        "what", "when", "where", "which", "who", "whom", "whose", "why", "how",
+        "about", "with", "from", "into", "during", "including", "until", "against",
+        "among", "throughout", "despite", "towards", "upon", "concerning", "that",
+        "this", "these", "those", "there", "their", "they", "them", "your", "yours",
+        "have", "has", "had", "does", "did", "will", "would", "shall", "should",
+        "can", "could", "may", "might", "must", "ought", "being", "been", "were",
+        "tell", "please", "know", "think", "feel", "say", "said"
+    }
+    tokens = [
+        w for w in re.split(r"\W+", req.listenerQuestion.lower())
+        if len(w) > 3 and w not in stop_words
+    ]
+
+    best_match = None
+    best_score = 0.0
+
+    all_meta = ensure_metadata_for_recordings(subject_dir, req.subjectName)
+    for meta in all_meta:
+        searchable = " ".join([
+            meta.get("dimension", ""),
+            meta.get("promptQuestion", ""),
+            meta.get("transcript", ""),
+            meta.get("notes", ""),
+        ]).lower()
+
+        if tokens:
+            hits = sum(1 for t in tokens if t in searchable)
+            score = hits / len(tokens)
+            if hits > 0 and score > best_score:
+                best_score = score
+                best_match = meta
+
+    if best_match and best_score >= 0.35:
+        audio_file = best_match.get("audioFile", "")
+        audio_url = (
+            f"http://localhost:5005/api/persona/audio/{safe_subject}/{audio_file}"
+            if audio_file else ""
+        )
+        return {
+            "mode": "RECORDED",
+            "dimension": best_match.get("dimension", ""),
+            "text": best_match.get("transcript", ""),
+            "synthesizedAudioUrl": audio_url,
+            "voiceProfile": load_or_create_voice_profile(subject_dir),
+        }
+
+    response_text = "There is no criteria on file on this matter."
 
     profile = load_or_create_voice_profile(subject_dir)
     voice_name = profile["agent_name"] if profile else "en-US-GuyNeural"
@@ -296,7 +395,7 @@ async def synthesize_persona(req: SynthesisRequest):
     rate_str = profile["rate_shift"] if profile else "+0%"
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    tts_filename = f"{timestamp}_synth_{voice_name}.mp3"
+    tts_filename = f"{timestamp}_nocriteria_{voice_name}.mp3"
     tts_path = os.path.join(subject_dir, tts_filename)
 
     synthesized_url = ""
@@ -313,6 +412,7 @@ async def synthesize_persona(req: SynthesisRequest):
         print("Edge TTS synthesis fallback:", e)
 
     return {
+        "mode": "NO_CRITERIA",
         "text": response_text,
         "synthesizedAudioUrl": synthesized_url,
         "voiceProfile": profile,

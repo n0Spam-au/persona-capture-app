@@ -62,6 +62,8 @@ export function App() {
   const [isSaving, setIsSaving] = useState(false);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [matchedVoice, setMatchedVoice] = useState<MatchedVoiceProfile | null>(null);
+  const [serverEntries, setServerEntries] = useState<StoredMemory[]>([]);
+  const [knownSubjects, setKnownSubjects] = useState<string[]>([]);
   const [speechOptions, setSpeechOptions] = useState<SpeechOptions>({
     voiceName: '',
     rate: 1.0,
@@ -87,6 +89,30 @@ export function App() {
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => setMatchedVoice(data?.voiceProfile ?? null))
       .catch(() => setMatchedVoice(null));
+
+    fetch(`http://localhost:5005/api/persona/entries/${encodeURIComponent(clean)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        const list = Array.isArray(data?.entries) ? data.entries : [];
+        setServerEntries(
+          list.map((item: any, idx: number) => ({
+            id: item.audioFile || `srv-${idx}`,
+            dimension: item.dimension || 'General',
+            question: item.promptQuestion || '',
+            transcript: item.transcript || '',
+            audioUrl: item.audioUrl || '',
+            keywords: (item.dimension || '').toLowerCase().split(/\W+/),
+          }))
+        );
+      })
+      .catch(() => setServerEntries([]));
+
+    fetch('http://localhost:5005/api/persona/subjects')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (Array.isArray(data?.subjects)) setKnownSubjects(data.subjects);
+      })
+      .catch(() => {});
   };
 
   useEffect(() => {
@@ -184,7 +210,7 @@ export function App() {
     link.click();
   };
 
-  const memories: StoredMemory[] = entries.map((entry) => {
+  const localMemories: StoredMemory[] = entries.map((entry) => {
     const firstMedia = entry.media?.at(0);
     return {
       id: entry.id,
@@ -202,6 +228,13 @@ export function App() {
         : undefined,
     };
   });
+
+  const memories: StoredMemory[] = [
+    ...localMemories,
+    ...serverEntries.filter(
+      (srv) => !localMemories.some((loc) => loc.transcript.trim() === srv.transcript.trim())
+    ),
+  ];
 
   const avatarImage =
     memories.find((m) => m.mediaAttachment?.type === 'image')?.mediaAttachment?.url ||
@@ -236,7 +269,7 @@ export function App() {
               tab === 'playback' ? 'bg-indigo-600' : 'bg-slate-900 text-slate-400'
             }`}
           >
-            <MessageSquare className="w-4 h-4" /> Playback ({entries.length})
+            <MessageSquare className="w-4 h-4" /> Playback ({memories.length})
           </button>
           <button
             type="button"
@@ -254,12 +287,18 @@ export function App() {
           <div className="grid md:grid-cols-3 gap-6">
             <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 space-y-1.5 max-h-[70vh] overflow-y-auto">
               <input
+                list="subject-options"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 disabled={isBusy}
                 placeholder="Subject name..."
                 className="w-full mb-2 bg-slate-950 border border-slate-800 rounded px-2.5 py-1.5 text-sm disabled:opacity-50"
               />
+              <datalist id="subject-options">
+                {knownSubjects.map((s) => (
+                  <option key={s} value={s} />
+                ))}
+              </datalist>
               {DIMENSIONS.map((d) => (
                 <button
                   type="button"
@@ -273,7 +312,7 @@ export function App() {
                   }`}
                 >
                   <span className="truncate">{d.label}</span>
-                  {entries.some((e) => e.dimension === d.label) && (
+                  {memories.some((e) => e.dimension === d.label) && (
                     <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                   )}
                 </button>
