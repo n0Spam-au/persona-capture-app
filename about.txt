@@ -1,0 +1,35 @@
+15D Persona Studio is a private, local-first web app for recording spoken life stories, photos, and videos across key life dimensions and conversing with an interactive first-person AI persona built from those memories.
+
+Step 1: Capture Memories (Studio Tab)
+
+1. Set the subject's name: Enter the person's name in the top input field on the left sidebar so responses are generated in their voice and perspective.
+2. Choose a life dimension: Select a category from the sidebar (such as Core Beliefs, Values & Principles, Relationships, Life Events, Adversity, or Legacy Messages) to view its guided interview prompt.
+3. Record or type a story:
+	• Click Record Voice to speak your answer into your microphone, then click Stop when finished. Your Raspberry Pi backend (faster-whisper) automatically transcribes the audio.
+	• Alternatively, type or edit text directly in the Transcript notes or keywords box.
+4. Attach photos or videos: Click Attach Media to pair images or video clips with that specific memory.
+(Note: Because browsers block microphone access on non-HTTPS network addresses by default, you may need to access the app via http://localhost:5173 on the Pi itself—or enable unsafely-treat-insecure-origin-as-secure in Chrome/Edge flags on another computer—for Record Voice to work over LAN.)
+
+Step 2: Back Up Your Data (Encrypted Export)
+
+• Local storage: Everything you record and attach is saved privately inside your browser's local database (localVault / IndexedDB) rather than uploaded to a cloud server.
+• Download a backup: Click Export in the top bar at any time and enter a password to download an encrypted .persona archive file for safekeeping or moving to another device.
+
+Step 3: Talk to the Persona (Playback Tab)
+
+1. Switch to Playback: Click the Playback tab at the top of the interface.
+2. Customize the voice: Use the Voice Settings bar to pick an available browser voice, adjust speaking Speed (0.5x to 2.0x) and Pitch (0.5 to 1.5), and click Test Voice to preview it.
+3. Ask a question: Type a question into the chat box and send it—the app searches your recorded memories and generates a spoken first-person response alongside any matching photos or videos.
+If you'd like help setting up real AI voice synthesis / LLM responses (replacing the placeholder fallback in backend/main.py with an API key or local model) or enabling microphone access over your local network, let me know!
+
+
+
+What is now active in your UI
+- Before recording: Record Voice is disabled if the subject name box is empty, and Export is disabled until at least one memory is saved.
+- While recording: The Studio/Playback tabs, Export, Subject Name field, and Dimension sidebar are locked so you don't accidentally interrupt or orphan an active recording.
+- While saving: Stop & Save switches to Saving... and disables itself alongside Attach Media and Notes until faster-whisper finishes transcribing and writing your files to /mnt/mybook2/<Subject_Name>/.
+
+Quick recap of how the new Clear button behaves
+
+- Disabled when the current prompt is clean (nothing recorded, no notes typed, and no media attached) or while a save is in progress.-
+- Enabled as soon as you start recording, type notes, or attach a file�clicking Clear cancels any active recording without saving and resets your notes and attachments for that prompt.

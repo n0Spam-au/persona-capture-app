@@ -1,0 +1,9 @@
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+python-multipart>=0.0.9
+pydantic>=2.0.0
+faster-whisper>=1.0.3
+librosa>=0.10.2
+numpy>=1.26.0
+soundfile>=0.12.1
+edge-tts>=6.1.12

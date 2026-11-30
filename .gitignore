@@ -1,0 +1,30 @@
+# Python virtual environment & caches
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+numba_cache/
+model_cache/
+.pytest_cache/
+
+# Node / Vite frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+*.local
+npm-debug.log*
+
+# Private biographical recordings, transcripts & voice profiles
+memories/
+*.webm
+*.wav
+*.mp3
+*.persona
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+.env
+.env.*
