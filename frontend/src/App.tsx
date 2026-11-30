@@ -60,6 +60,9 @@ export function App() {
   const [notes, setNotes] = useState('');
   const [media, setMedia] = useState<StoredMedia[]>([]);
   const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [recorderStatus, setRecorderStatus] = useState<'idle' | 'recording' | 'stopped' | 'saved'>('idle');
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [matchedVoice, setMatchedVoice] = useState<MatchedVoiceProfile | null>(null);
   const [serverEntries, setServerEntries] = useState<StoredMemory[]>([]);
@@ -71,6 +74,25 @@ export function App() {
   });
 
   const { isRecording, audioLevel, error, startRecording, stopRecording } = useAudioRecorder();
+
+  useEffect(() => {
+    if (!isRecording) {
+      setRecorderStatus((prev) => (prev === 'recording' ? 'stopped' : prev));
+      return;
+    }
+    setRecorderStatus('recording');
+    setRecordingSeconds(0);
+    const interval = setInterval(() => {
+      setRecordingSeconds((s) => s + 1);
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [isRecording]);
+
+  const formatTimer = (sec: number) => {
+    const mins = Math.floor(sec / 60).toString().padStart(2, '0');
+    const rem = (sec % 60).toString().padStart(2, '0');
+    return `${mins}:${rem}`;
+  };
   const entries = useLiveQuery(() => db.entries.toArray()) || [];
 
   useEffect(() => {
@@ -85,12 +107,14 @@ export function App() {
 
   const fetchMatchedProfile = (subject: string) => {
     const clean = subject.trim() || 'Unnamed_Subject';
-    fetch(`${window.location.protocol}//${window.location.hostname}:5005/api/persona/voice-profile/${encodeURIComponent(clean)}`)
+    const apiBase = `${window.location.protocol}//${window.location.hostname}:5005/api/persona`;
+
+    fetch(`${apiBase}/voice-profile/${encodeURIComponent(clean)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => setMatchedVoice(data?.voiceProfile ?? null))
       .catch(() => setMatchedVoice(null));
 
-    fetch(`${window.location.protocol}//${window.location.hostname}:5005/api/persona/entries/${encodeURIComponent(clean)}`)
+    fetch(`${apiBase}/entries/${encodeURIComponent(clean)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         const list = Array.isArray(data?.entries) ? data.entries : [];
@@ -107,7 +131,7 @@ export function App() {
       })
       .catch(() => setServerEntries([]));
 
-    fetch('${window.location.protocol}//${window.location.hostname}:5005/api/persona/subjects')
+    fetch(`${apiBase}/subjects`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (Array.isArray(data?.subjects)) setKnownSubjects(data.subjects);
@@ -136,26 +160,26 @@ export function App() {
   const handleSave = async () => {
     if (isSaving) return;
     setIsSaving(true);
+    setSaveError(null);
     try {
       const res = await stopRecording();
-      if (!res) return;
+      if (!res || !res.blob || res.blob.size < 500) {
+        setSaveError('No audio captured from microphone. Check Windows 11 mic permissions and speak for at least 2 seconds.');
+        return;
+      }
 
       let transcript = notes.trim();
       let embedding: number[] | undefined;
 
-      try {
-        const processed = await processRecordingAudio(res.blob, {
-          subjectName: name,
-          dimension: dim.label,
-          promptQuestion: dim.prompt,
-          notes,
-          media,
-        });
-        if (!transcript) transcript = processed.transcript;
-        embedding = processed.embedding;
-      } catch {
-        if (!transcript) transcript = `Recorded answer for ${dim.label}`;
-      }
+      const processed = await processRecordingAudio(res.blob, {
+        subjectName: name,
+        dimension: dim.label,
+        promptQuestion: dim.prompt,
+        notes,
+        media,
+      });
+      if (!transcript) transcript = processed.transcript;
+      embedding = processed.embedding;
 
       await db.entries.put({
         id: crypto.randomUUID(),
@@ -170,7 +194,13 @@ export function App() {
 
       setNotes('');
       setMedia([]);
+      setRecorderStatus('saved');
       fetchMatchedProfile(name);
+    } catch (err: any) {
+      setSaveError(
+        err?.message ||
+          'Failed to reach backend on port 5005. Open https://192.168.1 once to trust the SSL certificate.'
+      );
     } finally {
       setIsSaving(false);
     }
@@ -183,6 +213,8 @@ export function App() {
     }
     setNotes('');
     setMedia([]);
+    setSaveError(null);
+    setRecorderStatus('stopped');
   };
 
   const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -210,29 +242,31 @@ export function App() {
     link.click();
   };
 
-  const localMemories: StoredMemory[] = entries.map((entry) => {
-    const firstMedia = entry.media?.at(0);
-    return {
-      id: entry.id,
-      dimension: entry.dimension,
-      question: entry.promptQuestion,
-      transcript: entry.transcript,
-      audioUrl: URL.createObjectURL(entry.audioBlob),
-      keywords: entry.dimension.toLowerCase().split(/\W+/),
-      mediaAttachment: firstMedia
-        ? {
-            type: firstMedia.type === 'video' ? 'video' : 'image',
-            url: URL.createObjectURL(firstMedia.blob),
-            caption: firstMedia.caption,
-          }
-        : undefined,
-    };
-  });
+  const localMemories: StoredMemory[] = entries
+    .filter((entry) => entry.audioBlob && entry.audioBlob.size >= 500 && !entry.transcript.startsWith('Recorded answer for '))
+    .map((entry) => {
+      const firstMedia = entry.media?.at(0);
+      return {
+        id: entry.id,
+        dimension: entry.dimension,
+        question: entry.promptQuestion,
+        transcript: entry.transcript,
+        audioUrl: URL.createObjectURL(entry.audioBlob),
+        keywords: entry.dimension.toLowerCase().split(/\W+/),
+        mediaAttachment: firstMedia
+          ? {
+              type: firstMedia.type === 'video' ? 'video' : 'image',
+              url: URL.createObjectURL(firstMedia.blob),
+              caption: firstMedia.caption,
+            }
+          : undefined,
+      };
+    });
 
   const memories: StoredMemory[] = [
-    ...localMemories,
-    ...serverEntries.filter(
-      (srv) => !localMemories.some((loc) => loc.transcript.trim() === srv.transcript.trim())
+    ...serverEntries,
+    ...localMemories.filter(
+      (loc) => !serverEntries.some((srv) => srv.transcript.trim() === loc.transcript.trim())
     ),
   ];
 
@@ -274,7 +308,7 @@ export function App() {
           <button
             type="button"
             onClick={handleExport}
-            disabled={entries.length === 0 || isBusy}
+            disabled={memories.length === 0 || isBusy}
             className="px-3 py-2 rounded-lg text-sm bg-slate-900 border border-slate-800 flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <Download className="w-4 h-4" /> Export
@@ -329,6 +363,35 @@ export function App() {
                 </div>
 
                 <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-5 flex flex-col items-center justify-center gap-4">
+                  <div className="flex items-center justify-center">
+                    {isRecording ? (
+                      <span className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full text-xs font-semibold bg-rose-500/15 border border-rose-500/40 text-rose-300">
+                        <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping" />
+                        Recording Active • {formatTimer(recordingSeconds)}
+                      </span>
+                    ) : isSaving ? (
+                      <span className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full text-xs font-semibold bg-indigo-500/15 border border-indigo-500/40 text-indigo-300">
+                        <span className="w-2 h-2 rounded-full bg-indigo-400 animate-pulse" />
+                        Recording Stopped • Transcribing & Matching Voice...
+                      </span>
+                    ) : recorderStatus === 'saved' ? (
+                      <span className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/15 border border-emerald-500/40 text-emerald-300">
+                        <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                        Recording Stopped & Saved ({formatTimer(recordingSeconds)})
+                      </span>
+                    ) : recorderStatus === 'stopped' ? (
+                      <span className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full text-xs font-semibold bg-amber-500/15 border border-amber-500/40 text-amber-300">
+                        <span className="w-2 h-2 rounded-full bg-amber-400" />
+                        Recording Stopped
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full text-xs font-medium bg-slate-900 border border-slate-800 text-slate-400">
+                        <span className="w-2 h-2 rounded-full bg-slate-500" />
+                        Ready to Record (Stopped)
+                      </span>
+                    )}
+                  </div>
+
                   <div className="flex flex-wrap items-center justify-center gap-3">
                     {!isRecording ? (
                       <button
@@ -377,6 +440,7 @@ export function App() {
                   </div>
 
                   {error && <p className="text-xs text-rose-400 text-center">{error}</p>}
+                  {saveError && <p className="text-xs text-rose-400 text-center font-medium">{saveError}</p>}
                 </div>
 
                 <div>
@@ -481,7 +545,7 @@ export function App() {
                 subjectName: name,
                 voiceCloneId: matchedVoice?.agent_name || speechOptions.voiceName || 'default',
                 avatarImageUrl: avatarImage,
-                personaContext: entries.map((e) => ({
+                personaContext: memories.map((e) => ({
                   dimension: e.dimension,
                   transcript: e.transcript,
                 })),
@@ -496,4 +560,3 @@ export function App() {
 }
 
 export default App;
-
